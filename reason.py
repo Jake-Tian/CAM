@@ -6,8 +6,6 @@ from pathlib import Path
 
 from utils.langchain_helper import build_agent
 from utils.general import extract_choice_from_content, find_pkl_files, Tee
-from utils.prompts import prompt_agent_verify_answer_referencing
-from utils.llm import generate_text_response
 
 from reason_ablation import reason_k30, reason_no_allocation
 
@@ -44,35 +42,14 @@ def reason(graph, video_name, question, options=None):
             if hasattr(m, 'usage_metadata') and m.usage_metadata:
                 result["total_tokens"] += m.usage_metadata.get("total_tokens", 0)
 
-    final_answer_option = extract_choice_from_content(messages["messages"][-1].content)
-    result["final_answer"] = final_answer_option
+    final_message = messages["messages"][-1]
+    if final_message.type == "ai" and not final_message.tool_calls:
+        result["final_answer"] = extract_choice_from_content(final_message.content, options)
     
     print("Final Answer:")
     print(result['final_answer'])
 
     return result
-
-
-def evaluate_answer(question, ground_truth_answer, predicted_answer):
-    prompt = prompt_agent_verify_answer_referencing.format(
-        question=question,
-        ground_truth_answer=ground_truth_answer,
-        agent_answer=predicted_answer
-    )
-    
-    try: 
-        response, _ = generate_text_response(prompt)
-        response = response.strip().upper()
-        if response.startswith("YES"):
-            return True
-        elif response.startswith("NO"):
-            return False
-        else:
-            print(f"Warning: Unexpected evaluator response: {response}. Defaulting to False.")
-            return False
-    except Exception as e:
-        print(f"Error evaluating answer: {e}. Defaulting to False.")
-        return False
 
 
 def main():
@@ -119,24 +96,16 @@ def main():
             q_text = video_question.get("question_text", "")
             options = video_question.get("options", {})
             opts_str = "\n".join([f"{k}: {v}" for k, v in options.items()])
-            question = f"{q_text}\nOptions:\n{opts_str}\nPlease output ONLY a single letter (A, B, C, or D) corresponding to the correct option."
+            question = f"{q_text}\nOptions:\n{opts_str}\nChoose exactly one option (A, B, C, or D)."
             answer = video_question.get("correct_answer", "")
 
             try:
                 main_result = reason(graph, video_name, question, options)
                 
-                final_ans_str = str(main_result.get("final_answer", "")).strip().upper()
-                extracted_letter = None
-                for char in final_ans_str:
-                    if char in ['A', 'B', 'C', 'D']:
-                        extracted_letter = char
-                        break
-                
-                if extracted_letter:
-                    evaluate_correct = (extracted_letter == answer.strip().upper())
-                else:
-                    print(f"Warning: Could not extract valid option (A, B, C, D) from answer: {final_ans_str}")
-                    evaluate_correct = False
+                choice = main_result["final_answer"]
+                evaluate_correct = (
+                    choice in ("A", "B", "C", "D") and isinstance(answer, str) and choice == answer.strip().upper()
+                )
                     
                 print("Evaluate Correct: ", evaluate_correct)
                 main_result["evaluate_correct"] = evaluate_correct

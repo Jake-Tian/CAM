@@ -4,6 +4,7 @@ from langchain.chat_models import init_chat_model
 from langchain.messages import AnyMessage, SystemMessage, ToolMessage, HumanMessage
 from typing_extensions import TypedDict, Annotated
 from langgraph.graph import StateGraph, START, END
+from openai import BadRequestError, UnprocessableEntityError
 
 from utils.general import extract_choice_from_content
 from utils.search_tools import get_tools
@@ -13,6 +14,19 @@ from classes.hetero_graph import HeteroGraph
 model = init_chat_model("gpt-4o-mini")
 MAX_SEARCH_ROUNDS = 5
 MAX_RETRIES_PER_ROUND = 1
+FINAL_CHOICE_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "final_choice",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {"answer": {"type": "string", "enum": list("ABCD")}},
+            "required": ["answer"],
+            "additionalProperties": False,
+        },
+    },
+}
 
 from utils.prompts import prompt_agent, prompt_answer_with_search_results_final
 
@@ -82,9 +96,10 @@ def build_agent(graph: HeteroGraph, query: str, choices: dict, video_name: str):
         prompt_content = build_graph_reason_human_prompt(current_round, MAX_SEARCH_ROUNDS, query, choices, graph)
         
         messages_to_send = state["messages"]
-        if retry_count > 0:
+        if retry_count > 0 and current_round < MAX_SEARCH_ROUNDS:
             messages_to_send = messages_to_send + [
-                HumanMessage(content="You said information is insufficient but did not call a search tool. You MUST call a tool (e.g., general_search) to continue searching, or provide a final answer (A/B/C/D) if you are ready.")
+                HumanMessage(content="If you already chose an option, repeat that same choice as one uppercase "
+                                     "letter (A, B, C, or D). If you need more evidence, call a search tool.")
             ]
 
         llm_input = [
@@ -93,7 +108,13 @@ def build_agent(graph: HeteroGraph, query: str, choices: dict, video_name: str):
         ] + messages_to_send
 
         if current_round >= MAX_SEARCH_ROUNDS:
-            response = model.invoke(llm_input)
+            try:
+                response = model.invoke(llm_input, response_format=FINAL_CHOICE_FORMAT)
+            except (BadRequestError, UnprocessableEntityError) as exc:
+                # Some OpenAI-compatible endpoints only accept a plain-text answer.
+                if "response_format" not in str(exc).lower() and "json_schema" not in str(exc).lower():
+                    raise
+                response = model.invoke(llm_input)
         else:
             response = model_with_tools.invoke(llm_input)
 
@@ -123,16 +144,14 @@ def build_agent(graph: HeteroGraph, query: str, choices: dict, video_name: str):
         messages = state["messages"]
         last_message = messages[-1]
 
+        if state.get("llm_calls", 0) >= MAX_SEARCH_ROUNDS:
+            return END
         if last_message.tool_calls:
             return "tool_node"
 
-        current_round = state.get("llm_calls", 0)
         retry_count = state.get("retry_count", 0)
-        
-        if current_round < MAX_SEARCH_ROUNDS:
-            choice = extract_choice_from_content(last_message.content)
-            if len(choice) != 1 and retry_count < MAX_RETRIES_PER_ROUND:
-                return "guard_node"
+        if retry_count < MAX_RETRIES_PER_ROUND and extract_choice_from_content(last_message.content, choices) is None:
+            return "guard_node"
 
         return END
 

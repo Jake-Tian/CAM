@@ -51,7 +51,9 @@ The runner downloads the shared audio folder once per invocation and the frames 
 | `data/memorization/<video_id>.json` | Per-clip observations and token counts for graph construction |
 | `data/reasoning/<video_id>.json` | Per-question predictions, reference letters, `evaluate_correct` verdicts, and reasoning traces |
 
-`reason.py` selects questions by `video_id` and scores each predicted option letter by exact match against `correct_answer`. [Scoring code](reason.py)
+`reason.py` gives credit only when the selected letter equals `correct_answer`. It accepts a letter such as `(b)`, a marked conclusion such as `Final answer: B`, or the full text of a unique option. When a reply includes both a label and option text, they must agree. An ambiguous or conflicting final reply gets `final_answer: null` and `evaluate_correct: false`. The original reply is available in `rounds`. [Scoring code](reason.py) · [Choice parser](utils/general.py)
+
+The agent can clarify an unrecognized reply within its search budget. On the last round it requests a structured A–D choice, with a plain-text fallback for endpoints that reject the response format. Only the scorer receives the reference letter.
 
 For questions about background noise, music or speech, `listen_to_audio` sends the WAV excerpt and the question to an audio model. It includes up to 15 seconds on each side of the selected 30-second clip and returns a text description of the relevant sounds. To select another audio model, set `CAM_AUDIO_MODEL` to a model that accepts WAV input and returns text through Chat Completions. [Audio tool](utils/search_tools.py) · [Audio API guide](https://developers.openai.com/api/docs/guides/audio-chat-completions)
 

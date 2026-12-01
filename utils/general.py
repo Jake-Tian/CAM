@@ -1,4 +1,5 @@
 import re
+import unicodedata
 import numpy as np
 import sys
 from pathlib import Path
@@ -138,30 +139,77 @@ def find_pkl_files(graph_dir="data/graphs"):
     pkl_files = sorted(graph_path.glob("*.pkl"))
     return [f.stem for f in pkl_files]
 
-def extract_choice_from_content(content) -> str:
-    """
-    Post-process a final LLM content string for MCQ extraction.
 
-    Rules:
-    1) Keep only text after the last newline.
-    2) Remove only non-letter characters at the end of that line (trailing strip).
-    3) If the last remaining character is one of A/B/C/D, return that character.
-       Otherwise, return the whole processed line.
-    """
-    if content is None:
-        return ""
-    if not isinstance(content, str):
-        content = str(content)
-
-    last_line = content.rsplit("\n", 1)[-1]
-    while last_line and not last_line[-1].isalpha():
-        last_line = last_line[:-1]
-    if not last_line:
-        return ""
-
-    last_char = last_line[-1].upper()
-    if last_char in {"A", "B", "C", "D"}:
-        return last_char
-    return last_line
+_ANSWER_PREFIX = re.compile(
+    r"^(?:(?:(?:the|my) )?(?:(?:final|correct|best) )?(?:answer|choice|option)\b(?: is\b)?"
+    r"|i (?:choose|chose|pick|picked|select|selected)\b)\s*[:=]?\s*"
+)
+# A delimiter keeps the article in "A denim jacket" from being treated as a label.
+_LABELLED_CHOICE = re.compile(
+    r"(?:option\s+)?[\[(]?(?P<letter>[a-d])"
+    r"(?:(?:[\])][.:]?|[.]|\s*:|\s*[-–—]\s+)\s*(?P<detail>.*))?"
+)
 
 
+def _choice_text(text):
+    text = " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+    return text.lstrip(" *`_\"'“”‘’").rstrip(" .。*`_\"'“”‘’")
+
+
+def extract_choice_from_content(content, options=None) -> str | None:
+    """Read an unambiguous choice from the assistant's visible text, without the answer key."""
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and block.get("type") in ("text", "output_text"):
+                if isinstance(block.get("text"), str):
+                    parts.append(block["text"])
+        content = "\n".join(parts)
+    if not isinstance(content, str) or not content.strip():
+        return None
+    content = content.strip()
+    if (content.split("\n", 1)[0].casefold() in ("```", "```json", "```text", "```txt")
+            and content.endswith("\n```")):
+        content = strip_code_fences(content)
+
+    labels = options if options is not None else "ABCD"
+    texts = {k: _choice_text(v) for k, v in (options or {}).items()
+             if k in ("A", "B", "C", "D") and isinstance(v, str)}
+
+    def read_choice(line):
+        value = _choice_text(_ANSWER_PREFIX.sub("", line, count=1))
+        if not value:
+            return None
+        if value.startswith("{"):
+            field = re.fullmatch(r'\{\s*"answer"\s*:\s*"([a-d])"\s*\}', value)
+            return field[1].upper() if field and field[1].upper() in labels else None
+
+        matches = [k for k, text in texts.items() if text == value]
+        label = _LABELLED_CHOICE.fullmatch(value)
+        if label:
+            letter, detail = label["letter"].upper(), label["detail"]
+            if letter not in labels or any(k != letter for k in matches):
+                return None
+            if detail and _choice_text(detail) != texts.get(letter):
+                return None
+            return letter
+        return matches[0] if len(matches) == 1 else None
+
+    choice = read_choice(_choice_text(content))
+    if choice:
+        return choice
+    lines = [_choice_text(line) for line in re.split(r"\n+|(?<=[.!?。])\s+", content) if line.strip()]
+    if len(lines) >= 2 and _ANSWER_PREFIX.fullmatch(lines[-2]):
+        lines[-2:] = [" ".join(lines[-2:])]
+    if len(lines) < 2 or not _ANSWER_PREFIX.match(lines[-1]):
+        return None
+
+    # A rationale may precede a marked conclusion. Reject competing declarations.
+    choice = read_choice(lines[-1])
+    for line in lines[:-1]:
+        earlier = read_choice(line)
+        if (earlier or _ANSWER_PREFIX.match(line)) and earlier != choice:
+            return None
+    return choice

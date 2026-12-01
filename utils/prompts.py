@@ -937,30 +937,6 @@ Return only the final answer sentence, nothing else.
 """
 
 
-prompt_agent_verify_answer_referencing = """You are provided with a question, a ground truth answer, and an answer from an agent model. Your task is to determine whether the ground truth answer can be logically inferred from the agent's answer, in the context of the question.
-
-Do not directly compare the surface forms of the agent answer and the ground truth answer. Instead, assess whether the meaning expressed by the agent answer supports or implies the ground truth answer. If the ground truth can be reasonably derived from the agent answer, return "Yes". If it cannot, return "No".
-
-Important notes:
-	•	Do not require exact wording or matching structure.
-	•	Semantic inference is sufficient, as long as the agent answer entails or implies the meaning of the ground truth answer, given the question.
-	•	Only return "Yes" or "No", with no additional explanation or formatting.
-
-Input fields:
-	•	question: the question asked
-	•	ground_truth_answer: the correct answer
-	•	agent_answer: the model's answer to be evaluated
-
-Now evaluate the following input:
-
-Input:
-	•	question: {question}
-	•	ground_truth_answer: {ground_truth_answer}
-	•	agent_answer: {agent_answer}
-
-Output ('Yes' or 'No'):"""
-
-
 prompt_agent = """
 You will receive:
 1) a user question
@@ -1001,7 +977,7 @@ You must determine the type of information needed by analyzing the question and 
 
 ## Decision:
 1. If sufficient:
-   - return a single letter (A/B/C/D) that indicates the best option.
+   - Return only the uppercase letter of your chosen option (A, B, C, or D).
 2. If insufficient:
    - Choose the next tool based on the inference above.
    - explicitly identify the missing knowledge and the target `clip_id`.
@@ -1022,5 +998,5 @@ You will receive:
 
 You must choose one option based on the accumulated retrieved evidence.
 If you are not sure, choose the option that is most supported by the evidence. Answers like "I don't know" are NOT allowed.
-The output must be exactly one letter.
+Return the single uppercase option letter in the requested response format. Omit any explanation.
 """
