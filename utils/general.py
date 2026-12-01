@@ -69,8 +69,8 @@ def strip_code_fences(text) -> str:
     return stripped
 
 
-def load_video_list(video_list_path="video_list.txt"):
-    """Load video names from video_list.txt."""
+def load_video_list(video_list_path="first_100_videos.txt"):
+    """Load the Web benchmark video IDs in their published order."""
     video_names = []
     with open(video_list_path, 'r') as f:
         for line in f:

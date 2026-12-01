@@ -1,129 +1,63 @@
-# Hierarchical Video Memory
+# CAM on M3-Bench-web
 
-Pipeline for building graph memory from web videos and answering QA with graph, OCR, and video reasoning.
+CAM builds a memory graph from Web video clips and uses it to answer open-ended questions. The agent can search actions, dialogue, appearance and on-screen text (OCR), inspect nearby clips, and revisit the frames. The paper reports **69.3% accuracy** on the 100-video Web subset. [Paper, Table 1](https://arxiv.org/html/2609.06504v1#S4.T1) · [CAM project](https://github.com/Jake-Tian/CAM)
 
-## Quick Start
+## Quick start
 
-1. **Install dependencies**
+1. **Check out the Web branch and create the Conda environment**
+
    ```bash
+   git clone --branch Web https://github.com/Jake-Tian/CAM.git CAM-Web
+   cd CAM-Web
+   conda create -n cam-web python=3.11 pip -y
+   conda activate cam-web
    pip install -r requirements.txt
    ```
-2. **Set API credentials**
-   - Ensure the required OpenAI and Hugging Face credentials are available in your environment.
-   - Text and multimodal model calls are centralized in `utils/llm_gpt.py` and `utils/mllm_gpt.py`. Qwen adapters are available in `utils/llm_qwen.py` and `utils/mllm_qwen.py`.
-   - Embedding calls are centralized in `utils/embedding.py` and use `text-embedding-3-small`.
-3. **Run the full pipeline**
+
+2. **Set your API key**
+
+   ```bash
+   export OPENAI_API_KEY="your-api-key"
+   ```
+
+   The paper configuration uses GPT-5.2 for graph construction, QA and judging, and `text-embedding-3-small` for retrieval. These calls are metered. For a compatible endpoint, set `OPENAI_BASE_URL`. Set `CAM_MODEL` to try another generation model. The frame downloader reads `HF_TOKEN` if provided. [Pre-extracted Web frames](https://huggingface.co/datasets/JakeTian/M3-web)
+
+3. **Run one video or the full benchmark**
+
+   For one video, run
+
+   ```bash
+   bash run_video_pipeline.sh Efk3K4epEzg
+   ```
+
+   With no arguments, the script processes all 100 videos (336 questions), with up to four videos in parallel. [Video IDs](first_100_videos.txt)
+
    ```bash
    bash run_video_pipeline.sh
    ```
-   - Uses `first_100_videos.txt` by default.
-   - You can also pass specific video names:
-     ```bash
-     bash run_video_pipeline.sh Efk3K4epEzg 4A8orzGYQRI
-     ```
-   - Processes up to 4 videos in parallel by default. Pipeline stages for each video run sequentially within that video's worker.
-   - Set `MAX_PARALLEL_JOBS` to control concurrency. Use 1 for a fully sequential run:
-     ```bash
-     MAX_PARALLEL_JOBS=1 bash run_video_pipeline.sh
-     MAX_PARALLEL_JOBS=2 bash run_video_pipeline.sh Efk3K4epEzg 4A8orzGYQRI
-     ```
-   - Detailed memorization output is stored in `data/logs/<video>_memo.log`. Set `HVM_VERBOSE=1` to mirror it to the terminal.
 
-## What `run_video_pipeline.sh` does
+   For a subset, pass the video IDs. This example runs two videos in parallel. Set `MAX_PARALLEL_JOBS=1` for a sequential run.
 
-1. Download pre-extracted frames from `JakeTian/M3-web` via `preprocessing/download_hf_frames.py`
-2. Build graph memory via `process_full_video.py`
-3. Run QA reasoning via `reason.py`
-4. Run the `30_10`, `50_30`, and `100_60` threshold-abstraction experiments and their QA reasoning
-5. Clean up temporary threshold graphs and downloaded frames
+   ```bash
+   MAX_PARALLEL_JOBS=2 bash run_video_pipeline.sh Efk3K4epEzg 4A8orzGYQRI
+   ```
+
+Each selected video runs once. CAM downloads its frames, builds one graph, then answers and scores its questions. Character summaries update after 50 new incident edges and relationship summaries after 30 new shared edges. A final pass considers characters with at least 10 edges and pairs of those characters with at least 3 shared edges. [Web questions](data/web_100.json) · [Abstraction settings](utils/abstraction_config.py)
 
 ## Outputs
 
-Per successfully processed video:
+| Path | Contents |
+| --- | --- |
+| `data/graphs/<video>.pkl` | Graph memory used for QA |
+| `data/memorization/<video>.json` | Clip observations, OCR and memorization token counts |
+| `data/reasoning/<video>.json` | Answers, tool calls, judge verdicts and reasoning token counts by question ID |
+| `data/logs/` | Per-video memorization and QA logs. Set `HVM_VERBOSE=1` to mirror details to the terminal. |
 
-- `data/graphs/<video>.pkl` (final graph memory)
-- `data/graphs/<video>_preabstraction.pkl` (reusable pre-abstraction checkpoint)
-- `data/memorization/<video>.json` (episodic memory and memory token summary)
-- `data/reasoning/<video>.json` (default QA reasoning results)
-- `data/ablation/reasoning_abs/<threshold>/<video>.json` (threshold-abstraction reasoning results)
-- `data/logs/*.log` (memorization, reasoning, and ablation logs)
-
-## Data Structure
-
-Expected layout in `data/` (some folders are created or populated during pipeline runtime):
-
-```text
-data/
-├── frames/
-│   └── <video>/
-│       └── <clip_id>/
-│           └── *.jpg
-├── graphs/
-│   ├── <video>.pkl
-│   └── <video>_preabstraction.pkl
-├── memorization/
-│   └── <video>.json
-├── reasoning/
-│   └── <video>.json
-├── ablation/
-│   ├── graphs_abs/
-│   │   └── <threshold>/<video>.pkl
-│   └── reasoning_abs/
-│       └── <threshold>/<video>.json
-├── logs/
-│   └── *.log
-├── episodic_memory.json
-├── reason_summary.json
-├── memorization_tokens.json
-└── web_100.json
-```
-
-Notes:
-
-- Downloaded `frames/` and threshold graph files under `ablation/graphs_abs/` are temporary runtime artifacts cleaned up by `run_video_pipeline.sh`.
-- Main graphs, pre-abstraction checkpoints, memorization results, reasoning results, threshold reasoning results, and logs are persistent outputs.
-- `episodic_memory.json`, `reason_summary.json`, and `memorization_tokens.json` are generated by `scripts/data/reorganize_outputs.py`.
-
-## Combine Pipeline Outputs
-
-After the pipeline finishes, combine the per-video memorization and default reasoning results:
+The launcher removes downloaded frames after processing each video. To repeat QA with a saved graph, download its frames again so the agent can revisit clips.
 
 ```bash
-python scripts/data/reorganize_outputs.py
+python preprocessing/download_hf_frames.py Efk3K4epEzg
+python reason.py Efk3K4epEzg
 ```
 
-The script reads `data/memorization/` and `data/reasoning/`. It writes:
-
-- `data/episodic_memory.json`
-- `data/reason_summary.json`
-- `data/memorization_tokens.json`
-
-## Project Structure
-
-Core pipeline:
-
-- `process_full_video.py` - build graph memory with behavior, conversation, appearance, and OCR information
-- `reason.py` - run the default four-tool reasoning agent
-- `run_video_pipeline.sh` - end-to-end pipeline runner
-- `preprocessing/` - download pre-extracted video frames from Hugging Face
-- `classes/` - graph, node, edge, conversation, OCR, and structured-output models
-- `reasoning/` - default reasoning agent, prompts, runtime, trace formatting, and tools
-- `utils/` - shared memorization prompts, search helpers, and model adapters
-- `configs/` - threshold-abstraction configurations used by the ablation pipeline
-
-Alternative reasoning implementations:
-
-- `reasoning_variants/` - historical prompts and alternative reasoning implementations retained for comparison and reproducibility
-
-Experiment entrypoints:
-
-- `scripts/ablation/abstraction_ablation.py` - rebuild threshold abstraction from a pre-abstraction checkpoint
-- `scripts/ablation/noise_injection.py` - construct graphs for the noise-injection experiment
-- `scripts/ablation/` - threshold and noise experiment runners
-
-Supporting code:
-
-- `scripts/data/` - combine per-video pipeline outputs
-- `scripts/analysis/` - memorization statistics and plotting
-- top-level `scripts/*.py` - triple extraction benchmarks, graph inspection, and visualization
-- `docs/` - architecture notes and experiment analysis
+To combine per-video outputs into benchmark-wide JSON files, run `python scripts/data/reorganize_outputs.py`.

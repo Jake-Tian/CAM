@@ -1,145 +1,58 @@
 #!/usr/bin/env bash
 set -euo pipefail
+cd "$(dirname "$0")"
 
-# Run the full pipeline per video. Videos can be processed in parallel.
-# 1) Download pre-extracted frames
-# 2) Build graph memory
-# 3) Answer questions with reason.py
-# 4) Run threshold-abstraction experiments
-# 5) Cleanup temporary ablation graphs and frames
-
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$ROOT_DIR"
-mkdir -p data/logs
-
-# Number of videos to process in parallel (set to 1 for sequential)
-MAX_PARALLEL_JOBS="${MAX_PARALLEL_JOBS:-4}"
-
-cleanup_video() {
-  local video_name="$1"
-  rm -rf "data/frames/${video_name}"
-}
-
-cleanup_ablation_graphs() {
-  local video_name="$1"
-  rm -f \
-    "data/ablation/graphs_abs/30_10/${video_name}.pkl" \
-    "data/ablation/graphs_abs/50_30/${video_name}.pkl" \
-    "data/ablation/graphs_abs/100_60/${video_name}.pkl"
-}
-
-run_threshold_ablation() {
-  local video_name="$1"
-  local specs=(
-    "30_10:configs/abs_30_10.json"
-    "50_30:configs/abs_50_30.json"
-    "100_60:configs/abs_100_60.json"
-  )
-  local spec tag config graph_dir output_dir graph_path log_path
-
-  for spec in "${specs[@]}"; do
-    tag="${spec%%:*}"
-    config="${spec#*:}"
-    graph_dir="data/ablation/graphs_abs/${tag}"
-    output_dir="data/ablation/reasoning_abs/${tag}"
-    graph_path="${graph_dir}/${video_name}.pkl"
-    log_path="data/logs/ablation_${tag}_${video_name}.log"
-    mkdir -p "$graph_dir" "$output_dir"
-
-    echo "[${video_name}] Threshold abstraction ${tag}..."
-    if ! python3 scripts/ablation/abstraction_ablation.py "$video_name" \
-        --config "$config" --out "$graph_path" > "$log_path" 2>&1; then
-      echo "✗ [${video_name}] Threshold abstraction ${tag} failed (see ${log_path})"
-      cleanup_ablation_graphs "$video_name"
-      return 1
-    fi
-
-    if ! python3 reason.py "$video_name" \
-        --graph-dir "$graph_dir" --out-dir "$output_dir" >> "$log_path" 2>&1; then
-      echo "✗ [${video_name}] Threshold reasoning ${tag} failed (see ${log_path})"
-      cleanup_ablation_graphs "$video_name"
-      return 1
-    fi
-  done
-
-  cleanup_ablation_graphs "$video_name"
-  echo "✓ [${video_name}] Threshold abstraction experiments complete"
-}
-
-process_one_video() {
-  local video="$1"
-  [[ -z "$video" ]] && return 0
-
-  echo ""
-  echo "[$(date +%H:%M:%S)] Processing video: ${video}"
-
-  # Step 1: Download frames from Hugging Face
-  if ! python3 preprocessing/download_hf_frames.py "$video"; then
-    echo "✗ [${video}] Download failed"
-    cleanup_video "$video"
-    return 1
-  fi
-
-  # Step 2: Build graph memory
-  if ! python3 process_full_video.py "$video"; then
-    echo "✗ [${video}] Graph memory building failed"
-    cleanup_video "$video"
-    return 1
-  fi
-
-  # Step 3: Answer questions with reason.py
-  if ! python3 reason.py "$video"; then
-    echo "✗ [${video}] Reasoning failed"
-    cleanup_video "$video"
-    return 1
-  fi
-
-  # Step 4: Run the three threshold-abstraction variants (no noise injection)
-  if ! run_threshold_ablation "$video"; then
-    cleanup_video "$video"
-    return 1
-  fi
-
-  # Step 5: Cleanup to free storage
-  cleanup_video "$video"
-  echo "✓ [${video}] Done (cleaned up)"
-  return 0
-}
-
-if [[ "$#" -gt 0 ]]; then
-  VIDEOS=("$@")
-else
-  if [[ ! -f "first_100_videos.txt" ]]; then
-    echo "first_100_videos.txt not found. Pass video names as arguments."
-    exit 1
-  fi
-  mapfile -t VIDEOS < "first_100_videos.txt"
+jobs=${MAX_PARALLEL_JOBS:-4}
+if ! [[ $jobs =~ ^[1-9][0-9]*$ ]]; then
+    echo "MAX_PARALLEL_JOBS must be a positive integer." >&2
+    exit 2
 fi
 
-echo "Processing ${#VIDEOS[@]} videos with max ${MAX_PARALLEL_JOBS} parallel jobs"
-echo ""
+videos=$(python - "$@" <<'PY'
+import json
+import sys
+from pathlib import Path
 
-# Run videos in parallel (or sequential if MAX_PARALLEL_JOBS=1)
-# Process in batches to avoid race conditions and limit concurrency
-i=0
-while (( i < ${#VIDEOS[@]} )); do
-  batch=()
-  for ((j=0; j < MAX_PARALLEL_JOBS && i < ${#VIDEOS[@]}; j++)); do
-    video="${VIDEOS[i]}"
-    if [[ -n "$video" ]]; then
-      batch+=("$video")
+video_ids = sys.argv[1:] or Path("first_100_videos.txt").read_text(encoding="utf-8").split()
+selected = dict.fromkeys(video_ids)
+with open("data/web_100.json", encoding="utf-8") as source:
+    annotations = json.load(source)
+unknown = selected.keys() - annotations.keys()
+if unknown:
+    sys.exit("Unknown Web video(s): " + ", ".join(sorted(unknown)))
+if not selected:
+    sys.exit("No videos in first_100_videos.txt")
+print(*selected, sep="\n")
+PY
+)
+
+process_video() (
+    video=$1
+    trap 'rm -rf -- "data/frames/$video"' EXIT
+    echo "Processing $video"
+    if ! python preprocessing/download_hf_frames.py "$video"; then
+        echo "[$video] Download failed" >&2
+        return 1
     fi
-    (( i++ )) || true
-  done
-  if [[ ${#batch[@]} -gt 0 ]]; then
-    for video in "${batch[@]}"; do
-      ( process_one_video "$video" ) &
-    done
-    wait || true  # Continue to merge even if some jobs failed
-  fi
-done
-echo ""
-echo "All video processing complete."
+    if ! python process_full_video.py "$video"; then
+        echo "[$video] Graph memory building failed" >&2
+        return 1
+    fi
+    if ! python reason.py -- "$video"; then
+        echo "[$video] Reasoning failed" >&2
+        return 1
+    fi
+    echo "[$video] Done"
+)
 
-echo ""
+pending=0
+while IFS= read -r video; do
+    process_video "$video" &
+    pending=$((pending + 1))
+    if ((pending == jobs)); then
+        wait
+        pending=0
+    fi
+done <<< "$videos"
+wait
 echo "Pipeline complete."

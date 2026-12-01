@@ -92,13 +92,13 @@ def load_incorrect_question_ids(result_path):
 def main():
     import argparse
 
-    parser = argparse.ArgumentParser(description="HVM-web reasoning over graph memory.")
+    parser = argparse.ArgumentParser(description="CAM reasoning over M3-Bench-web graph memory.")
     parser.add_argument("videos", nargs="*", help="Video names to process.")
     parser.add_argument("--graph-dir", default="data/graphs")
     parser.add_argument("--graph-suffix", default="", help="Suffix before .pkl, e.g. _preabstraction.")
     parser.add_argument("--out-dir", default="data/reasoning")
     parser.add_argument("--incorrect-only-from", default=None)
-    parser.add_argument("--log-tag", default="five_tools_luna")
+    parser.add_argument("--log-tag", default="web")
     args = parser.parse_args()
 
     original_stdout = sys.stdout

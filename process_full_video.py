@@ -47,8 +47,6 @@ def process_full_video(video_name):
     if not image_folders:
         raise ValueError(f"No frame clip folders found in {frames_dir}")
 
-    # image_folders = image_folders[:2] # Uncomment for quick debugging
-    
     previous_conversation = False
     appearance_dict = dict()    # character name → [appearance description, embedding]
     episodic_memory = dict()
@@ -191,22 +189,10 @@ def process_full_video(video_name):
             print(f"✗ Error inserting node embeddings: {e}")
             traceback.print_exc()
 
-        # OCR retrieval is shared by every abstraction variant, so embed it
-        # before saving the reusable pre-abstraction checkpoint.
         try:
             graph.ocr_embedding_insertion()
         except Exception as e:
             print(f"✗ Error inserting OCR embeddings: {e}")
-            traceback.print_exc()
-
-        try:
-            checkpoint_path = Path(f"data/graphs/{video_name}_preabstraction.pkl")
-            checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(checkpoint_path, "wb") as f:
-                pickle.dump(graph, f)
-            print(f"✓ Saved pre-abstraction checkpoint to {checkpoint_path}")
-        except Exception as e:
-            print(f"✗ Error saving pre-abstraction checkpoint: {e}")
             traceback.print_exc()
 
         print("Running threshold-based abstraction...")
@@ -244,9 +230,7 @@ def process_full_video(video_name):
 
 
 def main():
-    # Example usage: python process_full_video.py meeting_room_03
-
-    if len(sys.argv) < 2: # If no video names are provided, process all videos
+    if len(sys.argv) < 2:
         video_names = load_video_list()
     else:
         video_names = sys.argv[1:]

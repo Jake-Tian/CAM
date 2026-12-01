@@ -6,9 +6,7 @@ from dataclasses import dataclass, asdict
 class AbstractionConfig:
     """Configuration for incremental, threshold-based abstraction.
 
-    Used by both the memorization pipeline (process_full_video.py) and the
-    ablation script (abstraction_ablation.py) so that the same abstraction
-    logic can be replayed at different frequencies without re-running the MLLM.
+    The defaults are the paper's M3-Bench-web settings.
 
     Trigger model (unified single threshold per entity type):
         A character is summarized whenever its low-level (clip_id>0) degree
@@ -27,7 +25,7 @@ class AbstractionConfig:
     # Master switch for the incremental (replay-driven) abstraction phase.
     # If False, only the final round runs (one-shot abstraction at the end,
     # equivalent to the legacy behavior but gated by the lower bounds below).
-    incremental_enabled: bool = False
+    incremental_enabled: bool = True
 
     # Character-attribute trigger: summarize every interval_node NEW low-level
     # edges (first summary at interval_node).
@@ -35,7 +33,7 @@ class AbstractionConfig:
 
     # Character-relationship trigger: summarize every interval_pair NEW shared
     # low-level edges (first summary at interval_pair).
-    interval_pair: int = 20
+    interval_pair: int = 30
 
     # Final round (run after the incremental replay): summarize any character
     # whose low-level degree is at least final_lower_bound_node, and any pair

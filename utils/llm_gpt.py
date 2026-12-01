@@ -4,7 +4,7 @@ import os
 
 from openai import OpenAI
 
-MODEL = "gpt-5.6-luna"
+MODEL = os.environ.get("CAM_MODEL", "gpt-5.2")
 
 
 def _client():
