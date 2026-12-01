@@ -20,7 +20,7 @@ CAM builds a memory graph from vlog frames and uses it to answer multiple-choice
    export OPENAI_API_KEY="your-api-key"
    ```
 
-   This branch makes metered OpenAI API calls to `gpt-5-mini` for frames, `gpt-4o-mini` for text generation and QA, and `text-embedding-3-small` for embeddings.
+   This branch makes metered OpenAI API calls to `gpt-5-mini` for frames, `gpt-4o-mini` for text generation and QA, `text-embedding-3-small` for embeddings, and `gpt-audio-1.5` when the agent listens to a clip.
 
 3. **Run HippoVlog**
 
@@ -53,7 +53,7 @@ The runner downloads the shared audio folder once per invocation and the frames 
 
 `reason.py` selects questions by `video_id` and scores each predicted option letter by exact match against `correct_answer`. [Scoring code](reason.py)
 
-For questions about sound, the agent exposes a `listen_to_audio` tool. Using it with MoviePy 2 requires changing the clip-slicing call from `subclip()` to `subclipped()`. The tool also sends WAV data to the default vision model, `gpt-5-mini`. Audio queries require a model and request format that accept WAV input. [Audio tool](utils/search_tools.py) · [Model helper](utils/mllm_gpt.py) · [MoviePy clip API](https://zulko.github.io/moviepy/reference/reference/moviepy.Clip.Clip.html#moviepy.Clip.Clip.subclipped) · [Model input types](https://developers.openai.com/api/docs/models/gpt-5-mini)
+For questions about background noise, music or speech, `listen_to_audio` sends the WAV excerpt and the question to an audio model. It includes up to 15 seconds on each side of the selected 30-second clip and returns a text description of the relevant sounds. To select another audio model, set `CAM_AUDIO_MODEL` to a model that accepts WAV input and returns text through Chat Completions. [Audio tool](utils/search_tools.py) · [Audio API guide](https://developers.openai.com/api/docs/guides/audio-chat-completions)
 
 ## Repeat QA with a saved graph
 

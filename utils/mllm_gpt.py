@@ -1,7 +1,8 @@
 from pathlib import Path
 import base64
+import os
+
 import cv2
-import time
 import numpy as np
 from openai import OpenAI
 
@@ -85,34 +86,21 @@ def generate_messages(images, prompt):
     return messages
 
 
-def generate_audio_messages(audio_path, prompt):
-    """
-    Build messages from a single audio file.
-    Args:
-        audio_path: path to the .wav file
-        prompt: text prompt
-    """
-    with open(audio_path, "rb") as f:
-        audio_data = f.read()
-    
-    base64_audio = base64.b64encode(audio_data).decode("utf-8")
-
+def get_audio_response(wav: bytes, prompt: str) -> str:
+    """Ask an audio model about a WAV excerpt and return its text observation."""
     content = [
-        {
-            "type": "input_text",
-            "text": prompt
-        },
+        {"type": "text", "text": prompt},
         {
             "type": "input_audio",
-            "audio": {
-                "data": base64_audio,
-                "format": "wav"
-            }
-        }
+            "input_audio": {"data": base64.b64encode(wav).decode("ascii"), "format": "wav"},
+        },
     ]
-
-    messages = [{
-        "role": "user",
-        "content": content
-    }]
-    return messages
+    response = OpenAI().chat.completions.create(
+        model=os.environ.get("CAM_AUDIO_MODEL", "gpt-audio-1.5"),
+        modalities=["text"],
+        messages=[{"role": "user", "content": content}],
+    )
+    text = response.choices[0].message.content
+    if not text or not text.strip():
+        raise ValueError("Audio model returned no text.")
+    return text.strip()
