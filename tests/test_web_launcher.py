@@ -29,6 +29,9 @@ log = Path("calls")
 with log.open("a") as out:
     out.write(f"{video} {stage}\\n")
 
+if os.environ.get("FAIL_AT") == f"{video}/{stage}":
+    sys.exit(1)
+
 if stage == "download_hf_frames.py":
     deadline = time.monotonic() + 5
     while log.read_text().count(stage) < int(os.environ["EXPECTED_WORKERS"]):
@@ -54,15 +57,18 @@ class WebLauncherTest(unittest.TestCase):
             path.parent.mkdir(exist_ok=True)
             path.write_text(FAKE_STAGE)
 
-    def check_run(self, selected, workers, *args, jobs=None):
+    def launch(self, workers, *args, jobs=None, fail_at=""):
         env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
-                   EXPECTED_WORKERS=str(workers))
+                   EXPECTED_WORKERS=str(workers), FAIL_AT=fail_at)
         env.pop("MAX_PARALLEL_JOBS", None)
         if jobs is not None:
             env["MAX_PARALLEL_JOBS"] = str(jobs)
-        subprocess.run(["bash", self.root / "run_video_pipeline.sh", *args],
-                       cwd=self.root, env=env, capture_output=True, check=True, timeout=20)
+        return subprocess.run(["bash", self.root / "run_video_pipeline.sh", *args],
+                              cwd=self.root, env=env, capture_output=True, text=True, timeout=20)
 
+    def check_run(self, selected, workers, *args, jobs=None):
+        result = self.launch(workers, *args, jobs=jobs)
+        self.assertEqual(result.returncode, 0, result.stderr)
         calls = [line.split() for line in (self.root / "calls").read_text().splitlines()]
         self.assertEqual({video for video, _ in calls}, set(selected))
         for video in selected:
@@ -86,3 +92,20 @@ class WebLauncherTest(unittest.TestCase):
 
     def test_one_video_with_a_leading_dash(self):
         self.check_run([self.ids[1]], 1, self.ids[1])
+
+    def test_failure_in_full_or_partial_batch_reaches_launcher(self):
+        cases = [
+            (self.ids[0], "download_hf_frames.py", "Download failed"),
+            (self.ids[2], "process_full_video.py", "Graph memory building failed"),
+            (self.ids[-1], "reason.py", "Reasoning failed"),
+        ]
+        for video, stage, message in cases:
+            with self.subTest(video=video):
+                (self.root / "calls").unlink(missing_ok=True)
+                result = self.launch(2, jobs=2, fail_at=f"{video}/{stage}")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"[{video}] {message}", result.stderr)
+                self.assertNotIn("Pipeline complete.", result.stdout)
+                for other in self.ids:
+                    if other != video:
+                        self.assertIn(f"[{other}] Done", result.stdout)

@@ -45,14 +45,28 @@ process_video() (
     echo "[$video] Done"
 )
 
-pending=0
+batch_pids=()
+failed=0
+wait_for_batch() {
+    local pid
+    for pid in "${batch_pids[@]}"; do
+        wait "$pid" || failed=1
+    done
+    batch_pids=()
+}
+
 while IFS= read -r video; do
     process_video "$video" &
-    pending=$((pending + 1))
-    if ((pending == jobs)); then
-        wait
-        pending=0
+    batch_pids+=("$!")
+    if ((${#batch_pids[@]} == jobs)); then
+        wait_for_batch
     fi
 done <<< "$videos"
-wait
+if ((${#batch_pids[@]})); then
+    wait_for_batch
+fi
+if ((failed)); then
+    echo "Pipeline failed." >&2
+    exit 1
+fi
 echo "Pipeline complete."
